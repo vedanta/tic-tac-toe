@@ -1,0 +1,90 @@
+version: '3.8'
+
+# Production Docker Compose for Tic-Tac-Toe
+# Version: 1.0.0
+
+services:
+  frontend:
+    image: ${REGISTRY:-}tic-tac-toe:${VERSION:-1.0.0}
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        - NODE_ENV=production
+    container_name: tic-tac-toe-prod
+    restart: always
+    ports:
+      - "${PORT:-80}:80"
+
+    # Health check configuration
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 10s
+      retries: 3
+
+    # Resource limits
+    deploy:
+      mode: replicated
+      replicas: 1
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 128M
+        reservations:
+          cpus: '0.1'
+          memory: 32M
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+        window: 120s
+
+    # Security options
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx:size=10M
+      - /var/run:size=1M
+      - /tmp:size=10M
+
+    # Logging configuration
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+    # Labels for container management
+    labels:
+      - "app=tic-tac-toe"
+      - "version=1.0.0"
+      - "environment=production"
+      - "maintainer=the-system"
+
+networks:
+  default:
+    driver: bridge
+    name: tic-tac-toe-network
+
+# Production deployment notes:
+#
+# Quick start:
+#   docker-compose -f docker-compose.prod.yml up -d
+#
+# With custom registry:
+#   REGISTRY=myregistry.io/ VERSION=1.0.0 docker-compose -f docker-compose.prod.yml up -d
+#
+# Build and run:
+#   docker-compose -f docker-compose.prod.yml up -d --build
+#
+# View logs:
+#   docker-compose -f docker-compose.prod.yml logs -f
+#
+# Health check:
+#   curl http://localhost/health
+#
+# Stop:
+#   docker-compose -f docker-compose.prod.yml down

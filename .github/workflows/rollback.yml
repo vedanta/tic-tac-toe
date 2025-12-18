@@ -1,0 +1,275 @@
+# ============================================================================
+# Rollback Workflow
+# ============================================================================
+# Project: tic-tac-toe
+# Triggers: Manual dispatch only
+# Purpose: Rollback to a previous version using S3 versioning
+# ============================================================================
+
+name: Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to rollback'
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+      version:
+        description: 'Version to rollback to (e.g., v1.0.0)'
+        required: true
+        type: string
+      confirm:
+        description: 'Type "ROLLBACK" to confirm'
+        required: true
+        type: string
+
+# Only allow one rollback at a time per environment
+concurrency:
+  group: rollback-${{ github.event.inputs.environment }}
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-1
+
+jobs:
+  # --------------------------------------------------------------------------
+  # Validate Job
+  # --------------------------------------------------------------------------
+  validate:
+    name: Validate Rollback
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Confirm rollback
+        run: |
+          if [ "${{ github.event.inputs.confirm }}" != "ROLLBACK" ]; then
+            echo "Error: You must type 'ROLLBACK' to confirm"
+            exit 1
+          fi
+
+      - name: Validate version format
+        run: |
+          VERSION="${{ github.event.inputs.version }}"
+          if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Error: Version must be in format v1.2.3"
+            exit 1
+          fi
+
+      - name: Log rollback details
+        run: |
+          echo "========================================"
+          echo "ROLLBACK REQUEST"
+          echo "========================================"
+          echo "Environment: ${{ github.event.inputs.environment }}"
+          echo "Target Version: ${{ github.event.inputs.version }}"
+          echo "Requested by: ${{ github.actor }}"
+          echo "Timestamp: $(date -u +"%Y-%m-%d %H:%M:%S UTC")"
+          echo "========================================"
+
+  # --------------------------------------------------------------------------
+  # Build Previous Version Job
+  # --------------------------------------------------------------------------
+  build:
+    name: Build Previous Version
+    runs-on: ubuntu-latest
+    needs: validate
+
+    steps:
+      - name: Checkout target version
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.version }}
+
+      - name: Verify version tag
+        run: |
+          CURRENT_TAG=$(git describe --tags --exact-match 2>/dev/null || echo "no tag")
+          echo "Checked out tag: $CURRENT_TAG"
+
+          if [ "$CURRENT_TAG" != "${{ github.event.inputs.version }}" ]; then
+            echo "Warning: Tag mismatch. Expected ${{ github.event.inputs.version }}, got $CURRENT_TAG"
+          fi
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build application
+        run: npm run build
+        env:
+          VITE_ENV: ${{ github.event.inputs.environment }}
+
+      - name: Upload rollback artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-rollback
+          path: dist/
+          retention-days: 7
+
+  # --------------------------------------------------------------------------
+  # Rollback Staging Job
+  # --------------------------------------------------------------------------
+  rollback-staging:
+    name: Rollback Staging
+    runs-on: ubuntu-latest
+    needs: build
+    if: github.event.inputs.environment == 'staging'
+    environment: staging
+
+    steps:
+      - name: Download rollback artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: dist-rollback
+          path: dist/
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Deploy rollback to S3
+        run: |
+          echo "Rolling back staging to version ${{ github.event.inputs.version }}"
+
+          aws s3 sync dist/ s3://${{ secrets.S3_BUCKET_STAGING }} \
+            --delete \
+            --cache-control "public, max-age=31536000, immutable" \
+            --exclude "index.html" \
+            --exclude "*.json"
+
+          aws s3 cp dist/index.html s3://${{ secrets.S3_BUCKET_STAGING }}/index.html \
+            --cache-control "no-cache, no-store, must-revalidate" \
+            --metadata "version=${{ github.event.inputs.version }},rollback=true"
+
+          aws s3 sync dist/ s3://${{ secrets.S3_BUCKET_STAGING }} \
+            --exclude "*" \
+            --include "*.json" \
+            --cache-control "public, max-age=3600"
+
+      - name: Invalidate CloudFront cache
+        run: |
+          aws cloudfront create-invalidation \
+            --distribution-id ${{ secrets.CLOUDFRONT_STAGING_ID }} \
+            --paths "/*"
+
+      - name: Verify rollback
+        run: |
+          echo "Waiting for cache invalidation..."
+          sleep 30
+
+          STAGING_URL="${{ secrets.STAGING_URL }}"
+          HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "$STAGING_URL")
+
+          if [ "$HTTP_CODE" -eq 200 ]; then
+            echo "Rollback verified: Site is responding"
+          else
+            echo "Warning: Site returned HTTP $HTTP_CODE"
+          fi
+
+  # --------------------------------------------------------------------------
+  # Rollback Production Job
+  # --------------------------------------------------------------------------
+  rollback-production:
+    name: Rollback Production
+    runs-on: ubuntu-latest
+    needs: build
+    if: github.event.inputs.environment == 'production'
+    environment: production
+
+    steps:
+      - name: Download rollback artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: dist-rollback
+          path: dist/
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Deploy rollback to S3
+        run: |
+          echo "Rolling back production to version ${{ github.event.inputs.version }}"
+
+          aws s3 sync dist/ s3://${{ secrets.S3_BUCKET_PRODUCTION }} \
+            --delete \
+            --cache-control "public, max-age=31536000, immutable" \
+            --exclude "index.html" \
+            --exclude "*.json"
+
+          aws s3 cp dist/index.html s3://${{ secrets.S3_BUCKET_PRODUCTION }}/index.html \
+            --cache-control "no-cache, no-store, must-revalidate" \
+            --metadata "version=${{ github.event.inputs.version }},rollback=true"
+
+          aws s3 sync dist/ s3://${{ secrets.S3_BUCKET_PRODUCTION }} \
+            --exclude "*" \
+            --include "*.json" \
+            --cache-control "public, max-age=3600"
+
+      - name: Invalidate CloudFront cache
+        run: |
+          aws cloudfront create-invalidation \
+            --distribution-id ${{ secrets.CLOUDFRONT_PRODUCTION_ID }} \
+            --paths "/*"
+
+      - name: Wait for invalidation
+        run: |
+          INVALIDATION_ID=$(aws cloudfront list-invalidations \
+            --distribution-id ${{ secrets.CLOUDFRONT_PRODUCTION_ID }} \
+            --query 'InvalidationList.Items[0].Id' \
+            --output text)
+
+          echo "Waiting for invalidation $INVALIDATION_ID..."
+          aws cloudfront wait invalidation-completed \
+            --distribution-id ${{ secrets.CLOUDFRONT_PRODUCTION_ID }} \
+            --id $INVALIDATION_ID
+
+      - name: Verify rollback
+        run: |
+          echo "Verifying production rollback..."
+          sleep 30
+
+          PRODUCTION_URL="${{ secrets.PRODUCTION_URL }}"
+          HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "$PRODUCTION_URL")
+
+          if [ "$HTTP_CODE" -eq 200 ]; then
+            echo "Rollback verified: Production site is responding"
+          else
+            echo "ERROR: Production site returned HTTP $HTTP_CODE"
+            exit 1
+          fi
+
+  # --------------------------------------------------------------------------
+  # Notify Job
+  # --------------------------------------------------------------------------
+  notify:
+    name: Notify Rollback Complete
+    runs-on: ubuntu-latest
+    needs: [rollback-staging, rollback-production]
+    if: always() && (needs.rollback-staging.result == 'success' || needs.rollback-production.result == 'success')
+
+    steps:
+      - name: Rollback Summary
+        run: |
+          echo "========================================"
+          echo "ROLLBACK COMPLETE"
+          echo "========================================"
+          echo "Environment: ${{ github.event.inputs.environment }}"
+          echo "Rolled back to: ${{ github.event.inputs.version }}"
+          echo "Executed by: ${{ github.actor }}"
+          echo "Timestamp: $(date -u +"%Y-%m-%d %H:%M:%S UTC")"
+          echo "========================================"

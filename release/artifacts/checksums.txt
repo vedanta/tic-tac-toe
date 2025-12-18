@@ -1,0 +1,17 @@
+# SHA256 Checksums for Tic-Tac-Toe v1.0.0
+# Generated: 2025-12-18
+# Verify with: shasum -a 256 -c checksums.txt
+
+# Build Configuration
+dbea9afb444ba8602e788d2afe4df00e4c0870925047cb33aacff103ac5153ce  Dockerfile
+9fd07f67487ef29dc3edeb008ec5d0e0397d68db6d4ceade4625f375e6554a9f  docker-compose.yml
+d1b601ffc962860860c024e314b133ac07f6979e4699df441c3460e0faccfdb7  package.json
+fccca1c857f0dd577310a2458097630af234ee4bade2f0b5e179c62cf10f73a0  package-lock.json
+
+# Server Configuration
+cde956c76156e99c94402245b3acf486bdb00c34e4be3c5bc538fa40afd471b1  nginx.conf
+
+# Application Entry Points
+0f6d58f9da996ffd19182213dff79792840a387f141139a8a1d59b51cb6011ec  index.html
+980d6cbe977ddfb52d3ab1bdd3fba30f8c1db9371b3b14aa4557d32bb00ce54b  tsconfig.json
+3bba390990c78dbabc1a61123c18f30c76618666b4d9aa646bf03b96c2e52c53  vite.config.ts

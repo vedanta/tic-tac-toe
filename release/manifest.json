@@ -1,0 +1,166 @@
+{
+  "name": "tic-tac-toe",
+  "version": "1.0.0",
+  "releaseDate": "2025-12-18",
+  "releaseType": "major",
+  "description": "An elegant, minimal two-player Tic-Tac-Toe game built with React, TypeScript, and Framer Motion.",
+
+  "artifacts": {
+    "docker": {
+      "frontend": {
+        "image": "tic-tac-toe",
+        "tag": "1.0.0",
+        "dockerfile": "Dockerfile",
+        "baseImage": "nginx:alpine"
+      }
+    },
+    "static": {
+      "outputDir": "dist/",
+      "entryPoint": "index.html",
+      "files": [
+        "dist/index.html",
+        "dist/favicon.svg",
+        "dist/assets/index-Beq16jDD.css",
+        "dist/assets/index-B46hwmCe.js"
+      ]
+    }
+  },
+
+  "components": {
+    "frontend": {
+      "language": "typescript",
+      "version": "5.3",
+      "framework": "react",
+      "frameworkVersion": "18.2",
+      "buildTool": "vite",
+      "buildToolVersion": "5.4.21"
+    },
+    "server": {
+      "type": "nginx",
+      "version": "alpine"
+    }
+  },
+
+  "dependencies": {
+    "production": {
+      "react": "^18.2.0",
+      "react-dom": "^18.2.0",
+      "framer-motion": "^10.16.0"
+    },
+    "development": {
+      "@types/react": "^18.2.0",
+      "@types/react-dom": "^18.2.0",
+      "@vitejs/plugin-react": "^4.2.0",
+      "typescript": "^5.3.0",
+      "vite": "^5.0.0"
+    },
+    "lockFile": "package-lock.json"
+  },
+
+  "security": {
+    "status": "PASS",
+    "scanDate": "2025-12-18",
+    "vulnerabilities": {
+      "critical": 0,
+      "high": 0,
+      "medium": 2,
+      "low": 0
+    },
+    "notes": "Medium vulnerabilities are development-only (esbuild/vite) and do not affect production build."
+  },
+
+  "features": [
+    "Two-player local multiplayer",
+    "Win detection (8 patterns)",
+    "Draw detection",
+    "Game reset functionality",
+    "Turn indicator",
+    "Winning cell highlight",
+    "Spring-physics animations",
+    "Dark theme design",
+    "Keyboard accessibility",
+    "Screen reader support"
+  ],
+
+  "documentation": {
+    "readme": "README.md",
+    "contributing": "CONTRIBUTING.md",
+    "license": "LICENSE",
+    "architecture": "docs/architecture/",
+    "guides": "docs/guides/",
+    "operations": "docs/operations/",
+    "security": "security/"
+  },
+
+  "git": {
+    "commit": "69f8f7d913b98baf26a4e78a82830028acf03fc8",
+    "branch": "main",
+    "tag": "v1.0.0"
+  },
+
+  "checksums": {
+    "Dockerfile": "dbea9afb444ba8602e788d2afe4df00e4c0870925047cb33aacff103ac5153ce",
+    "docker-compose.yml": "9fd07f67487ef29dc3edeb008ec5d0e0397d68db6d4ceade4625f375e6554a9f",
+    "package.json": "d1b601ffc962860860c024e314b133ac07f6979e4699df441c3460e0faccfdb7",
+    "package-lock.json": "fccca1c857f0dd577310a2458097630af234ee4bade2f0b5e179c62cf10f73a0",
+    "nginx.conf": "cde956c76156e99c94402245b3acf486bdb00c34e4be3c5bc538fa40afd471b1",
+    "index.html": "0f6d58f9da996ffd19182213dff79792840a387f141139a8a1d59b51cb6011ec",
+    "tsconfig.json": "980d6cbe977ddfb52d3ab1bdd3fba30f8c1db9371b3b14aa4557d32bb00ce54b",
+    "vite.config.ts": "3bba390990c78dbabc1a61123c18f30c76618666b4d9aa646bf03b96c2e52c53"
+  },
+
+  "deployment": {
+    "recommended": "static-hosting",
+    "platforms": [
+      "vercel",
+      "netlify",
+      "github-pages",
+      "docker"
+    ],
+    "port": 80,
+    "healthCheck": "/health",
+    "requirements": {
+      "node": "18+",
+      "docker": "20.0.0+"
+    }
+  },
+
+  "browserSupport": {
+    "chrome": "80+",
+    "firefox": "75+",
+    "safari": "13+",
+    "edge": "80+"
+  },
+
+  "performance": {
+    "bundleSize": {
+      "js": "251.22 kB",
+      "jsGzip": "82.12 kB",
+      "css": "7.45 kB",
+      "cssGzip": "2.07 kB",
+      "html": "0.79 kB",
+      "htmlGzip": "0.43 kB"
+    },
+    "lighthouseScore": "90+",
+    "buildTime": "1.25s"
+  },
+
+  "build": {
+    "command": "npm run build",
+    "output": "dist/",
+    "scripts": {
+      "dev": "vite",
+      "build": "tsc && vite build",
+      "preview": "vite preview"
+    },
+    "modules": 338
+  },
+
+  "releaseNotes": "Initial release of the Tic-Tac-Toe application. Features complete two-player gameplay with elegant animations, dark theme design, and full accessibility support.",
+
+  "metadata": {
+    "generatedAt": "2025-12-18T10:28:00Z",
+    "generatedBy": "release-engineer",
+    "pipeline": "the-system"
+  }
+}

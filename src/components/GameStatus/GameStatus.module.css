@@ -1,0 +1,50 @@
+.container {
+  min-height: 3.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.status {
+  padding: var(--spacing-3) var(--spacing-6);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+}
+
+.message {
+  font-size: var(--font-size-xl);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: var(--letter-spacing-wide);
+  text-transform: uppercase;
+}
+
+.winnerX {
+  border-color: var(--color-x);
+  box-shadow: 0 0 20px var(--color-x-glow);
+}
+
+.winnerX .message {
+  color: var(--color-x);
+  text-shadow: 0 0 20px var(--color-x-glow);
+}
+
+.winnerO {
+  border-color: var(--color-o);
+  box-shadow: 0 0 20px var(--color-o-glow);
+}
+
+.winnerO .message {
+  color: var(--color-o);
+  text-shadow: 0 0 20px var(--color-o-glow);
+}
+
+.draw {
+  border-color: var(--color-win);
+  box-shadow: 0 0 20px var(--color-win-glow);
+}
+
+.draw .message {
+  color: var(--color-win);
+  text-shadow: 0 0 20px var(--color-win-glow);
+}

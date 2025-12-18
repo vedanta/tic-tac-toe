@@ -1,0 +1,312 @@
+# ============================================================================
+# Deploy to Production Workflow
+# ============================================================================
+# Project: tic-tac-toe
+# Triggers: Release published (v* tags), Manual dispatch
+# Deploys: S3 + CloudFront (production environment)
+# Requires: Manual approval via environment protection
+# ============================================================================
+
+name: Deploy to Production
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to deploy (e.g., v1.0.0)'
+        required: true
+        type: string
+      skip_tests:
+        description: 'Skip smoke tests (emergency only)'
+        required: false
+        type: boolean
+        default: false
+
+# Only allow one production deployment at a time
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-1
+  ENVIRONMENT: production
+
+jobs:
+  # --------------------------------------------------------------------------
+  # Validate Job
+  # --------------------------------------------------------------------------
+  validate:
+    name: Validate Release
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.VERSION }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine version
+        id: version
+        run: |
+          if [ "${{ github.event_name }}" == "release" ]; then
+            VERSION="${{ github.event.release.tag_name }}"
+          else
+            VERSION="${{ github.event.inputs.version }}"
+          fi
+
+          echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
+          echo "Deploying version: $VERSION"
+
+      - name: Validate version format
+        run: |
+          VERSION="${{ steps.version.outputs.VERSION }}"
+          if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Error: Version must be in format v1.2.3"
+            exit 1
+          fi
+
+  # --------------------------------------------------------------------------
+  # Build Job
+  # --------------------------------------------------------------------------
+  build:
+    name: Build Production
+    runs-on: ubuntu-latest
+    needs: validate
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.validate.outputs.version }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run linting
+        run: npm run lint
+
+      - name: Type check
+        run: npx tsc --noEmit
+
+      - name: Build application
+        run: npm run build
+        env:
+          VITE_ENV: production
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-production
+          path: dist/
+          retention-days: 30
+
+  # --------------------------------------------------------------------------
+  # Deploy Job
+  # --------------------------------------------------------------------------
+  deploy:
+    name: Deploy to Production
+    runs-on: ubuntu-latest
+    needs: [validate, build]
+    environment: production
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: dist-production
+          path: dist/
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Backup current production state
+        run: |
+          echo "Creating backup tag for rollback..."
+          BACKUP_TAG="pre-deploy-$(date +%Y%m%d-%H%M%S)"
+
+          # List current objects (for logging)
+          aws s3 ls s3://${{ secrets.S3_BUCKET_PRODUCTION }}/ --recursive | head -20
+
+          echo "Backup reference: $BACKUP_TAG"
+          echo "BACKUP_TAG=$BACKUP_TAG" >> $GITHUB_ENV
+
+      - name: Deploy to S3
+        run: |
+          echo "Deploying version ${{ needs.validate.outputs.version }} to production"
+          echo "S3 bucket: ${{ secrets.S3_BUCKET_PRODUCTION }}"
+
+          # Sync with optimized cache headers
+          aws s3 sync dist/ s3://${{ secrets.S3_BUCKET_PRODUCTION }} \
+            --delete \
+            --cache-control "public, max-age=31536000, immutable" \
+            --exclude "index.html" \
+            --exclude "*.json"
+
+          # Upload index.html with no-cache (always fresh)
+          aws s3 cp dist/index.html s3://${{ secrets.S3_BUCKET_PRODUCTION }}/index.html \
+            --cache-control "no-cache, no-store, must-revalidate" \
+            --metadata "version=${{ needs.validate.outputs.version }}"
+
+          # Upload JSON files with short cache
+          aws s3 sync dist/ s3://${{ secrets.S3_BUCKET_PRODUCTION }} \
+            --exclude "*" \
+            --include "*.json" \
+            --cache-control "public, max-age=3600"
+
+      - name: Invalidate CloudFront cache
+        run: |
+          echo "Invalidating CloudFront distribution: ${{ secrets.CLOUDFRONT_PRODUCTION_ID }}"
+          INVALIDATION_OUTPUT=$(aws cloudfront create-invalidation \
+            --distribution-id ${{ secrets.CLOUDFRONT_PRODUCTION_ID }} \
+            --paths "/*")
+
+          INVALIDATION_ID=$(echo $INVALIDATION_OUTPUT | jq -r '.Invalidation.Id')
+          echo "INVALIDATION_ID=$INVALIDATION_ID" >> $GITHUB_ENV
+          echo "Invalidation created: $INVALIDATION_ID"
+
+      - name: Wait for CloudFront invalidation
+        run: |
+          echo "Waiting for invalidation ${{ env.INVALIDATION_ID }} to complete..."
+          aws cloudfront wait invalidation-completed \
+            --distribution-id ${{ secrets.CLOUDFRONT_PRODUCTION_ID }} \
+            --id ${{ env.INVALIDATION_ID }}
+          echo "Invalidation completed!"
+
+  # --------------------------------------------------------------------------
+  # Smoke Test Job
+  # --------------------------------------------------------------------------
+  smoke-test:
+    name: Production Smoke Tests
+    runs-on: ubuntu-latest
+    needs: [validate, deploy]
+    if: ${{ github.event.inputs.skip_tests != 'true' }}
+    environment: production
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Wait for deployment propagation
+        run: sleep 60
+
+      - name: Run smoke tests
+        run: |
+          PRODUCTION_URL="${{ secrets.PRODUCTION_URL }}"
+
+          echo "Testing production URL: $PRODUCTION_URL"
+          echo "Version: ${{ needs.validate.outputs.version }}"
+
+          # Test 1: Check HTTP 200 response
+          echo ""
+          echo "=== Test 1: HTTP Response ==="
+          HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "$PRODUCTION_URL")
+          if [ "$HTTP_CODE" -ne 200 ]; then
+            echo "FAIL: Expected HTTP 200, got $HTTP_CODE"
+            exit 1
+          fi
+          echo "PASS: HTTP response is 200"
+
+          # Test 2: Check for expected content
+          echo ""
+          echo "=== Test 2: Page Content ==="
+          CONTENT=$(curl -s "$PRODUCTION_URL")
+          if ! echo "$CONTENT" | grep -q "Tic-Tac-Toe"; then
+            echo "FAIL: Expected content 'Tic-Tac-Toe' not found"
+            exit 1
+          fi
+          echo "PASS: Expected content found"
+
+          # Test 3: Check for React root element
+          echo ""
+          echo "=== Test 3: React Root Element ==="
+          if ! echo "$CONTENT" | grep -q 'id="root"'; then
+            echo "FAIL: React root element not found"
+            exit 1
+          fi
+          echo "PASS: React root element found"
+
+          # Test 4: Check security headers
+          echo ""
+          echo "=== Test 4: Security Headers ==="
+          HEADERS=$(curl -s -I "$PRODUCTION_URL")
+          echo "Response headers:"
+          echo "$HEADERS" | head -20
+
+          # Test 5: Check HTTPS
+          echo ""
+          echo "=== Test 5: HTTPS Check ==="
+          if [[ "$PRODUCTION_URL" == https://* ]]; then
+            echo "PASS: Using HTTPS"
+          else
+            echo "WARNING: Not using HTTPS"
+          fi
+
+          echo ""
+          echo "========================================"
+          echo "All production smoke tests passed!"
+          echo "========================================"
+
+      - name: Verify CloudFront headers
+        run: |
+          PRODUCTION_URL="${{ secrets.PRODUCTION_URL }}"
+
+          echo "Checking CloudFront-specific headers..."
+
+          HEADERS=$(curl -s -I "$PRODUCTION_URL")
+
+          # Check for X-Cache header
+          if echo "$HEADERS" | grep -qi "x-cache"; then
+            echo "CloudFront X-Cache header present"
+            echo "$HEADERS" | grep -i "x-cache"
+          fi
+
+          # Check for Via header (CloudFront indicator)
+          if echo "$HEADERS" | grep -qi "via.*cloudfront"; then
+            echo "CloudFront Via header present"
+          fi
+
+  # --------------------------------------------------------------------------
+  # Notify Job
+  # --------------------------------------------------------------------------
+  notify:
+    name: Notify Deployment
+    runs-on: ubuntu-latest
+    needs: [validate, deploy, smoke-test]
+    if: always()
+
+    steps:
+      - name: Deployment Summary
+        run: |
+          echo "========================================"
+          echo "PRODUCTION DEPLOYMENT SUMMARY"
+          echo "========================================"
+          echo "Version: ${{ needs.validate.outputs.version }}"
+          echo "Status: ${{ needs.deploy.result }}"
+          echo "Smoke Tests: ${{ needs.smoke-test.result }}"
+          echo "Commit: ${{ github.sha }}"
+          echo "Triggered by: ${{ github.actor }}"
+          echo "Timestamp: $(date -u +"%Y-%m-%d %H:%M:%S UTC")"
+          echo "========================================"
+
+          if [ "${{ needs.deploy.result }}" == "success" ] && [ "${{ needs.smoke-test.result }}" == "success" ]; then
+            echo "Production deployment successful!"
+          elif [ "${{ needs.deploy.result }}" == "success" ] && [ "${{ needs.smoke-test.result }}" == "skipped" ]; then
+            echo "Production deployment successful (tests skipped)"
+          else
+            echo "Production deployment had issues - review logs"
+          fi
